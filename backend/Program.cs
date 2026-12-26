@@ -1,4 +1,5 @@
 using AssetChecker.Models;
+using AssetChecker.Services;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -8,10 +9,20 @@ var httpPort = builder.Configuration.GetValue<int>("Port", 12345);
 builder.WebHost.UseUrls($"http://0.0.0.0:{httpPort}");
 
 // 2. Add Services
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.Configure<T100Options>(builder.Configuration.GetSection("T100"));
+builder.Services.AddSingleton<IniSettingsService>();
 
-builder.Services.AddSingleton<AssetChecker.Services.IniSettingsService>();
+var dataSource = builder.Configuration.GetValue<string>("DataSource") ?? "Workflow";
+if (dataSource.Equals("T100", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddScoped<IAssetRepository, T100AssetRepository>();
+}
+else
+{
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+    builder.Services.AddScoped<IAssetRepository, WorkflowAssetRepository>();
+}
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -24,8 +35,8 @@ builder.Services.AddEndpointsApiExplorer();
 var app = builder.Build();
 
 // 3. Configure Single-Port Middleware Pipeline
-app.UseDefaultFiles(); 
-app.UseStaticFiles(); 
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 app.UseRouting();
 app.UseAuthorization();

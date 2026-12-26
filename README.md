@@ -18,13 +18,18 @@ Asset-Checker-Web/
 │   ├── Controllers/
 │   │   └── AssetsController.cs       # Unified Web API Controller (Assets, Export, Custodians, Departments, Bookmarks, Edit)
 │   ├── Models/
-│   │   ├── AppDbContext.cs            # EF Core DbContext for SQL Server
+│   │   ├── AppDbContext.cs            # EF Core DbContext for SQL Server (Workflow mode)
+│   │   ├── AssetDtos.cs               # Shared API DTOs and update result types
 │   │   ├── Astmb.cs                   # Asset Master Table Entity (ASTMB)
 │   │   ├── Astmc.cs                   # Asset Custody Table Entity (ASTMC)
 │   │   ├── Cmsme.cs                   # Department Master Table Entity (CMSME)
-│   │   └── Cmsmv.cs                   # Employee Master Table Entity (CMSMV)
+│   │   ├── Cmsmv.cs                   # Employee Master Table Entity (CMSMV)
+│   │   └── T100Options.cs             # T100 Enterprise / Company / Language options
 │   ├── Services/
-│   │   └── IniSettingsService.cs      # Service for persistence of custodian/department bookmarks (bookmarks.ini)
+│   │   ├── IAssetRepository.cs        # Dual-source repository abstraction
+│   │   ├── IniSettingsService.cs      # Persistence for bookmarks (bookmarks.ini)
+│   │   ├── T100AssetRepository.cs     # Oracle / Dapper implementation (Digiwin T100)
+│   │   └── WorkflowAssetRepository.cs # SQL Server / EF Core implementation (Workflow ERP)
 │   ├── wwwroot/                       # Static Frontend Files (Compiled React SPA bundle)
 │   │   ├── index.html                 # Single Page Application entry point
 │   │   └── static/                    # Compiled React JS and CSS bundle assets
@@ -50,7 +55,9 @@ Asset-Checker-Web/
 
 - **.NET Runtime / SDK:** .NET 8.0 SDK or ASP.NET Core 8.0 Runtime
 - **Node.js & NPM:** Node.js 18+ (required for frontend React development and build)
-- **Database:** Microsoft SQL Server 2016 or newer (SQL Server 2016+)
+- **Database:**
+  - **Workflow ERP mode:** Microsoft SQL Server 2016+
+  - **Digiwin T100 mode:** Oracle Database (`Oracle.ManagedDataAccess.Core` + Dapper)
 - **Supported Operating Systems:**
   - **Windows Server:** Windows Server 2016 / 2019 / 2022
   - **Linux:** Ubuntu 24.04 LTS / Ubuntu 22.04 LTS / Debian 12
@@ -64,8 +71,19 @@ Configuration parameters are defined in `backend/appsettings.json` or overridden
 ```json
 {
   "Port": 12345,
+  "DataSource": "Workflow",
   "ConnectionStrings": {
-    "DefaultConnection": "Server=YOUR_SQL_SERVER_IP;Database=YOUR_DATABASE;User Id=YOUR_USER;Password=YOUR_PASSWORD;TrustServerCertificate=True;"
+    "DefaultConnection": "Server=YOUR_SQL_SERVER_IP;Database=YOUR_DATABASE;User Id=YOUR_USER;Password=YOUR_PASSWORD;TrustServerCertificate=True;",
+    "T100Connection": "Data Source=YOUR_ORACLE_HOST:1521/YOUR_SERVICE;User Id=YOUR_ORACLE_USER;Password=YOUR_ORACLE_PASSWORD;"
+  },
+  "T100": {
+    "Enterprise": 1,
+    "Company": "P206",
+    "Language": "vi_VN",
+    "FallbackLanguage": "zh_TW",
+    "LocationCategoryCode": "3900",
+    "LocationCodePrefix": "V",
+    "DepartmentCodePrefix": "V"
   },
   "Logging": {
     "LogLevel": {
@@ -75,6 +93,10 @@ Configuration parameters are defined in `backend/appsettings.json` or overridden
   }
 }
 ```
+
+Set `"DataSource"` to `"T100"` to query and update Oracle Digiwin T100 (`FAAH_T`, `OOAG_T`, `OOEF_T`, `OOEFL_T`, `OOCQL_T`, `PMAAL_T`), or `"Workflow"` for legacy SQL Server (`ASTMB`, `ASTMC`, `CMSME`, `CMSMV`). You can also override it via CLI/environment variables (e.g., `--DataSource=T100` or `DataSource=T100`).
+
+`LocationCodePrefix` and `DepartmentCodePrefix` are optional site filters applied to `OOCQL_T.OOCQL002` and `OOEF_T.OOEF001` (since those T100 tables are shared enterprise-wide without a company column). Leave them empty (`""`) to disable prefix filtering.
 
 > [!NOTE]
 > Database connection credentials should never be committed to configuration files in production repositories. Use environment variables or secure secret configuration providers.
@@ -260,5 +282,14 @@ Queries department records from `CMSME`. Supports search term `q` and pagination
 - `POST /api/bookmarks/toggle` — Toggles bookmark state for a custodian (`{"custodianCode": "V011875"}`).
 - `GET /api/bookmarks/departments` — Retrieves list of bookmarked department codes.
 - `POST /api/bookmarks/toggle-dept` — Toggles bookmark state for a department (`{"custodianCode": "VEQ0300"}`).
+- `GET /api/bookmarks/locations` — Retrieves list of bookmarked location codes/values.
+- `POST /api/bookmarks/toggle-location` — Toggles bookmark state for a location (`{"custodianCode": "V162"}`).
 
 Bookmarks are saved locally in `backend/bookmarks.ini`.
+
+---
+
+### 8. Dual-Source Configuration & Lookup Endpoints
+- `GET /api/config` — Returns active data source capabilities (`{"dataSource": "T100", "supportsLocationLookup": true}`).
+- `GET /api/manager-types` — Returns management category options (`code` and `label`). Static `G/M/L/I/K` in Workflow mode; queried dynamically from `FAAH_T` + `OOAG_T` in T100 mode.
+- `GET /api/locations?q=&page=1&pageSize=20` — In T100 mode, searches `OOCQL_T` (category `3900`, `vi_VN` with `zh_TW` fallback) with bookmarked locations pinned on page 1. In Workflow mode, returns bookmarked locations from `bookmarks.ini`.

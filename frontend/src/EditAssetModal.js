@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 
-function EditAssetModal({ asset, onClose, onSaved }) {
+function EditAssetModal({ asset, onClose, onSaved, supportsLocationLookup = false }) {
   const [formData, setFormData] = useState({
     資產編號: asset.資產編號 || '',
     資產名稱: asset.資產名稱 || '',
@@ -11,6 +11,7 @@ function EditAssetModal({ asset, onClose, onSaved }) {
     保管代號: asset.保管代號 || '',
     保管人部門: asset.保管人部門 || '',
     放置地點: asset.放置地點 || '',
+    放置地點名稱: asset.放置地點名稱 || '',
     供應廠商: asset.供應廠商 || '',
     供應商簡稱: asset.供應商簡稱 || '',
     管理區分: asset.管理區分 || '',
@@ -33,8 +34,13 @@ function EditAssetModal({ asset, onClose, onSaved }) {
   const [isLoadingDepts, setIsLoadingDepts] = useState(false);
   const [showDeptDropdown, setShowDeptDropdown] = useState(false);
 
-  // Location bookmarks state
+  // Location bookmarks / lookup state
   const [locationBookmarks, setLocationBookmarks] = useState([]);
+  const [locationQuery, setLocationQuery] = useState('');
+  const [locationList, setLocationList] = useState([]);
+  const [locationPage, setLocationPage] = useState(1);
+  const [hasMoreLocations, setHasMoreLocations] = useState(true);
+  const [isLoadingLocations, setIsLoadingLocations] = useState(false);
   const [showLocationDropdown, setShowLocationDropdown] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
@@ -132,7 +138,7 @@ function EditAssetModal({ asset, onClose, onSaved }) {
     }
   }, []);
 
-  // Fetch location bookmarks
+  // Fetch location bookmarks (Workflow mode)
   const fetchLocationBookmarks = useCallback(async () => {
     try {
       const res = await axios.get('/api/bookmarks/locations');
@@ -141,6 +147,32 @@ function EditAssetModal({ asset, onClose, onSaved }) {
       console.error('Error fetching location bookmarks:', err);
     }
   }, []);
+
+  // Fetch locations page (T100 mode)
+  const fetchLocations = useCallback(async (q, pageNum, reset = false) => {
+    if (!supportsLocationLookup) return;
+    setIsLoadingLocations(true);
+    try {
+      const res = await axios.get('/api/locations', {
+        params: { q, page: pageNum, pageSize: 20 },
+      });
+      const newItems = res.data || [];
+      setHasMoreLocations(newItems.length >= 20);
+
+      setLocationList((prev) => {
+        if (reset || pageNum === 1) {
+          return newItems;
+        }
+        const existingCodes = new Set(prev.map((item) => item.放置地點));
+        const filteredNew = newItems.filter((item) => !existingCodes.has(item.放置地點));
+        return [...prev, ...filteredNew];
+      });
+    } catch (err) {
+      console.error('Error fetching locations:', err);
+    } finally {
+      setIsLoadingLocations(false);
+    }
+  }, [supportsLocationLookup]);
 
   // Handle outside click to close dropdowns
   useEffect(() => {
@@ -173,6 +205,23 @@ function EditAssetModal({ asset, onClose, onSaved }) {
   useEffect(() => {
     fetchLocationBookmarks();
   }, [fetchLocationBookmarks]);
+
+  useEffect(() => {
+    if (!supportsLocationLookup) return;
+    setLocationPage(1);
+    fetchLocations(locationQuery, 1, true);
+  }, [supportsLocationLookup, locationQuery, fetchLocations]);
+
+  // Lazy load locations on scroll (T100 mode)
+  const handleLocationScroll = (e) => {
+    if (!supportsLocationLookup) return;
+    const { scrollTop, clientHeight, scrollHeight } = e.target;
+    if (scrollTop + clientHeight >= scrollHeight - 15 && hasMoreLocations && !isLoadingLocations) {
+      const nextPage = locationPage + 1;
+      setLocationPage(nextPage);
+      fetchLocations(locationQuery, nextPage, false);
+    }
+  };
 
   // Lazy load custodians on scroll
   const handleCustodianScroll = (e) => {
@@ -240,14 +289,40 @@ function EditAssetModal({ asset, onClose, onSaved }) {
     }
   };
 
-  const toggleLocationBookmark = async (loc) => {
+  const toggleLocationBookmark = async (loc, e) => {
+    if (e) e.stopPropagation();
     if (!loc || !loc.trim()) return;
     try {
       const res = await axios.post('/api/bookmarks/toggle-location', { custodianCode: loc.trim() });
       setLocationBookmarks(res.data.bookmarks || []);
+      if (supportsLocationLookup) {
+        fetchLocations(locationQuery, 1, true);
+      }
     } catch (err) {
       console.error('Error toggling location bookmark:', err);
     }
+  };
+
+  const handleLocationInputChange = (e) => {
+    const val = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      放置地點: val,
+      放置地點名稱: supportsLocationLookup ? '' : prev.放置地點名稱,
+    }));
+    if (supportsLocationLookup) {
+      setLocationQuery(val);
+      setShowLocationDropdown(true);
+    }
+  };
+
+  const selectLocation = (item) => {
+    setFormData((prev) => ({
+      ...prev,
+      放置地點: item.放置地點,
+      放置地點名稱: item.放置地點名稱 || '',
+    }));
+    setShowLocationDropdown(false);
   };
 
   const isLocationBookmarked = (loc) => {
@@ -533,17 +608,30 @@ function EditAssetModal({ asset, onClose, onSaved }) {
                   <input
                     type="text"
                     className="form-control"
-                    placeholder="輸入或選擇放置地點"
+                    placeholder={supportsLocationLookup ? '搜尋或輸入放置地點代碼' : '輸入或選擇放置地點'}
                     value={formData.放置地點}
-                    onChange={(e) => setFormData({ ...formData, 放置地點: e.target.value })}
-                    onFocus={() => setShowLocationDropdown(true)}
+                    onChange={handleLocationInputChange}
+                    onFocus={() => {
+                      setShowLocationDropdown(true);
+                      if (supportsLocationLookup) {
+                        fetchLocations(formData.放置地點, 1, true);
+                      }
+                    }}
                   />
+                  {supportsLocationLookup && formData.放置地點名稱 && (
+                    <span className="input-group-text bg-light text-muted">
+                      {formData.放置地點名稱}
+                    </span>
+                  )}
                   {formData.放置地點 && (
                     <button
                       className="btn btn-outline-secondary"
                       type="button"
                       title="清除放置地點"
-                      onClick={() => setFormData({ ...formData, 放置地點: '' })}
+                      onClick={() => {
+                        setFormData((prev) => ({ ...prev, 放置地點: '', 放置地點名稱: '' }));
+                        if (supportsLocationLookup) setLocationQuery('');
+                      }}
                     >
                       ✕
                     </button>
@@ -553,7 +641,7 @@ function EditAssetModal({ asset, onClose, onSaved }) {
                       className={`btn ${isLocationBookmarked(formData.放置地點) ? 'btn-warning text-dark' : 'btn-outline-secondary'}`}
                       type="button"
                       title={isLocationBookmarked(formData.放置地點) ? '取消放置地點書籤' : '加入放置地點書籤'}
-                      onClick={() => toggleLocationBookmark(formData.放置地點)}
+                      onClick={(e) => toggleLocationBookmark(formData.放置地點, e)}
                     >
                       {isLocationBookmarked(formData.放置地點) ? '★' : '☆'}
                     </button>
@@ -561,15 +649,21 @@ function EditAssetModal({ asset, onClose, onSaved }) {
                   <button
                     className="btn btn-outline-secondary dropdown-toggle"
                     type="button"
-                    title="常用放置地點選單"
-                    onClick={() => setShowLocationDropdown(!showLocationDropdown)}
+                    title={supportsLocationLookup ? '放置地點選單' : '常用放置地點選單'}
+                    onClick={() => {
+                      setShowLocationDropdown(!showLocationDropdown);
+                      if (supportsLocationLookup) {
+                        fetchLocations(locationQuery, 1, true);
+                      }
+                    }}
                   ></button>
                 </div>
 
-                {/* Location Bookmarks Dropdown */}
+                {/* Location Dropdown */}
                 {showLocationDropdown && (
                   <div
                     className="dropdown-menu show w-100 shadow-sm"
+                    onScroll={handleLocationScroll}
                     style={{
                       maxHeight: '240px',
                       overflowY: 'auto',
@@ -578,35 +672,70 @@ function EditAssetModal({ asset, onClose, onSaved }) {
                       top: '100%',
                     }}
                   >
-                    <div className="dropdown-header fw-bold text-dark border-bottom py-1">常用放置地點書籤</div>
-                    {locationBookmarks.length === 0 ? (
-                      <div className="dropdown-item text-muted small py-2">尚無放置地點書籤</div>
+                    {supportsLocationLookup ? (
+                      <>
+                        {locationList.length === 0 && !isLoadingLocations ? (
+                          <div className="dropdown-item text-muted small py-2">無符合資料</div>
+                        ) : (
+                          locationList.map((loc, i) => (
+                            <div
+                              key={i}
+                              className={`dropdown-item d-flex justify-content-between align-items-center py-2 ${
+                                loc.isBookmarked ? 'bg-warning-subtle fw-bold' : ''
+                              }`}
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => selectLocation(loc)}
+                            >
+                              <div>
+                                <span className="fw-bold me-2">{loc.放置地點}</span>
+                                <span className="text-muted">{loc.放置地點名稱}</span>
+                              </div>
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${loc.isBookmarked ? 'btn-warning text-dark' : 'btn-outline-secondary'}`}
+                                style={{ padding: '0px 6px', fontSize: '14px' }}
+                                title={loc.isBookmarked ? '取消書籤' : '加入書籤'}
+                                onClick={(e) => toggleLocationBookmark(loc.放置地點, e)}
+                              >
+                                {loc.isBookmarked ? '★' : '☆'}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                        {isLoadingLocations && (
+                          <div className="dropdown-item text-center text-muted small py-2">載入中...</div>
+                        )}
+                      </>
                     ) : (
-                      locationBookmarks.map((loc, i) => (
-                        <div
-                          key={i}
-                          className="dropdown-item d-flex justify-content-between align-items-center py-2"
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            setFormData((prev) => ({ ...prev, 放置地點: loc }));
-                            setShowLocationDropdown(false);
-                          }}
-                        >
-                          <span className="fw-bold me-2">{loc}</span>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-warning text-dark"
-                            style={{ padding: '0px 6px', fontSize: '12px' }}
-                            title="取消書籤"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleLocationBookmark(loc);
-                            }}
-                          >
-                            ★
-                          </button>
-                        </div>
-                      ))
+                      <>
+                        <div className="dropdown-header fw-bold text-dark border-bottom py-1">常用放置地點書籤</div>
+                        {locationBookmarks.length === 0 ? (
+                          <div className="dropdown-item text-muted small py-2">尚無放置地點書籤</div>
+                        ) : (
+                          locationBookmarks.map((loc, i) => (
+                            <div
+                              key={i}
+                              className="dropdown-item d-flex justify-content-between align-items-center py-2"
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => {
+                                setFormData((prev) => ({ ...prev, 放置地點: loc }));
+                                setShowLocationDropdown(false);
+                              }}
+                            >
+                              <span className="fw-bold me-2">{loc}</span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-warning text-dark"
+                                style={{ padding: '0px 6px', fontSize: '12px' }}
+                                title="取消書籤"
+                                onClick={(e) => toggleLocationBookmark(loc, e)}
+                              >
+                                ★
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </>
                     )}
                   </div>
                 )}

@@ -13,14 +13,25 @@ function App() {
 
   const [editingAsset, setEditingAsset] = useState(null);
   const [qrStatus, setQrStatus] = useState(''); // '', 'scanning', 'ok', 'error'
+  const [appConfig, setAppConfig] = useState({ dataSource: 'Workflow', supportsLocationLookup: false });
+  const [managerTypes, setManagerTypes] = useState([
+    { code: 'G', label: 'Tổng Vụ - 總務' },
+    { code: 'M', label: 'Sản xuất - 生產' },
+    { code: 'L', label: 'Lab - 實驗室' },
+    { code: 'I', label: 'IT - 資訊部' },
+    { code: 'K', label: 'Khai Phá - 開發樣品' },
+  ]);
   const qrInputRef = useRef(null);
 
-  // Extract 14-char 資產編號 from QR payload.
-  // Format: <letter><2-digit-year>-<1 or 2><letter><3-digit>-<4-digit>
-  // e.g. V19-2C101-0087, K18-2C101-0002
+  // Extract 資產編號 from QR payload (supports both legacy Workflow and T100 QR formats).
+  // Legacy Workflow QR: company prefix + <letter><2-digit-year>-<1 or 2><letter><3-digit>-<4-digit>
+  // T100 QR: asset ID directly as the QR text content
   const extractAssetId = (qrData) => {
-    const match = qrData.match(/[A-Z]\d{2}-[12][A-Z]\d{3}-\d{4}/);
-    return match ? match[0] : null;
+    const trimmed = (qrData || '').trim();
+    const match = trimmed.match(/[A-Z]\d{2}-[12][A-Z]\d{3}-\d{4}/i);
+    if (match) return match[0].toUpperCase();
+    if (/^[A-Za-z0-9_-]{3,20}$/.test(trimmed)) return trimmed;
+    return null;
   };
 
   const handleQrFile = (e) => {
@@ -79,6 +90,27 @@ function App() {
   }, [managerType, page, pageSize, assetId]);
 
   useEffect(() => {
+    axios.get('/api/config')
+      .then((res) => {
+        if (res.data) {
+          setAppConfig({
+            dataSource: res.data.dataSource || 'Workflow',
+            supportsLocationLookup: Boolean(res.data.supportsLocationLookup),
+          });
+        }
+      })
+      .catch((err) => console.error('Error fetching config:', err));
+
+    axios.get('/api/manager-types')
+      .then((res) => {
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          setManagerTypes(res.data);
+        }
+      })
+      .catch((err) => console.error('Error fetching manager types:', err));
+  }, []);
+
+  useEffect(() => {
     fetchAssets();
   }, [fetchAssets]);
 
@@ -115,11 +147,9 @@ function App() {
             }}
           >
             <option value="">-- Tất cả --</option>
-            <option value="G">Tổng Vụ - 總務</option>
-            <option value="M">Sản xuất - 生產</option>
-            <option value="L">Lab - 實驗室</option>
-            <option value="I">IT - 資訊部</option>
-            <option value="K">Khai Phá - 開發樣品</option>
+            {managerTypes.map((mt) => (
+              <option key={mt.code} value={mt.code}>{mt.label}</option>
+            ))}
           </select>
         </div>
 
@@ -227,7 +257,10 @@ function App() {
                 <td>{row.姓名}</td>
                 <td>{row.保管代號}</td>
                 <td>{row.保管人部門}</td>
-                <td>{row.放置地點}</td>
+                <td>
+                  {row.放置地點}
+                  {row.放置地點名稱 ? ` (${row.放置地點名稱})` : ''}
+                </td>
                 <td>{row.供應廠商}</td>
                 <td>{row.供應商簡稱}</td>
                 <td>{row.管理區分}</td>
@@ -253,6 +286,7 @@ function App() {
       {editingAsset && (
         <EditAssetModal
           asset={editingAsset}
+          supportsLocationLookup={appConfig.supportsLocationLookup}
           onClose={() => setEditingAsset(null)}
           onSaved={() => {
             setEditingAsset(null);
