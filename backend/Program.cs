@@ -10,6 +10,7 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{httpPort}");
 
 // 2. Add Services
 builder.Services.Configure<T100Options>(builder.Configuration.GetSection("T100"));
+builder.Services.Configure<WorkflowOptions>(builder.Configuration.GetSection("Workflow"));
 builder.Services.AddSingleton<IniSettingsService>();
 
 var dataSource = builder.Configuration.GetValue<string>("DataSource") ?? "Workflow";

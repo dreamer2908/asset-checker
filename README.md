@@ -24,7 +24,8 @@ Asset-Checker-Web/
 │   │   ├── Astmc.cs                   # Asset Custody Table Entity (ASTMC)
 │   │   ├── Cmsme.cs                   # Department Master Table Entity (CMSME)
 │   │   ├── Cmsmv.cs                   # Employee Master Table Entity (CMSMV)
-│   │   └── T100Options.cs             # T100 Enterprise / Company / Language options
+│   │   ├── T100Options.cs             # T100 Enterprise / Company / Language options
+│   │   └── WorkflowOptions.cs         # Workflow company name option for QR generation
 │   ├── Services/
 │   │   ├── IAssetRepository.cs        # Dual-source repository abstraction
 │   │   ├── IniSettingsService.cs      # Persistence for bookmarks (bookmarks.ini)
@@ -43,6 +44,9 @@ Asset-Checker-Web/
     ├── src/                           # React component source code
     │   ├── App.js                     # Main application UI (Search filters, data table, pagination)
     │   ├── EditAssetModal.js          # Modal dialog for asset custody editing
+    │   ├── QrCodeModal.js             # Modal dialog for asset QR code display and PNG download
+    │   ├── utils/
+    │   │   └── assetQr.js             # QR payload builder, validation, and matrix generator
     │   ├── App.css
     │   └── index.js                   # Application entry point
     ├── package.json                   # NPM dependencies and build scripts
@@ -76,6 +80,9 @@ Configuration parameters are defined in `backend/appsettings.json` or overridden
     "DefaultConnection": "Server=YOUR_SQL_SERVER_IP;Database=YOUR_DATABASE;User Id=YOUR_USER;Password=YOUR_PASSWORD;TrustServerCertificate=True;",
     "T100Connection": "Data Source=YOUR_ORACLE_HOST:1521/YOUR_SERVICE;User Id=YOUR_ORACLE_USER;Password=YOUR_ORACLE_PASSWORD;"
   },
+  "Workflow": {
+    "CompanyName": "STARITE INTERNATIONAL VIET NAM LTD"
+  },
   "T100": {
     "Enterprise": 1,
     "Company": "P206",
@@ -97,6 +104,8 @@ Configuration parameters are defined in `backend/appsettings.json` or overridden
 Set `"DataSource"` to `"T100"` to query and update Oracle Digiwin T100 (`FAAH_T`, `OOAG_T`, `OOEF_T`, `OOEFL_T`, `OOCQL_T`, `PMAAL_T`), or `"Workflow"` for legacy SQL Server (`ASTMB`, `ASTMC`, `CMSME`, `CMSMV`). You can also override it via CLI/environment variables (e.g., `--DataSource=T100` or `DataSource=T100`).
 
 `LocationCodePrefix` and `DepartmentCodePrefix` are optional site filters applied to `OOCQL_T.OOCQL002` and `OOEF_T.OOEF001` (since those T100 tables are shared enterprise-wide without a company column). Leave them empty (`""`) to disable prefix filtering.
+
+`Workflow.CompanyName` configures the company name prefix used when generating QR codes in `Workflow` mode (defaults to `"STARITE INTERNATIONAL VIET NAM LTD"`). In `T100` mode, the QR code contains only the asset code (`資產編號`).
 
 > [!NOTE]
 > Database connection credentials should never be committed to configuration files in production repositories. Use environment variables or secure secret configuration providers.
@@ -290,6 +299,6 @@ Bookmarks are saved locally in `backend/bookmarks.ini`.
 ---
 
 ### 8. Dual-Source Configuration & Lookup Endpoints
-- `GET /api/config` — Returns active data source capabilities (`{"dataSource": "T100", "supportsLocationLookup": true}`).
+- `GET /api/config` — Returns active data source capabilities and QR prefix configuration (`{"dataSource": "T100", "supportsLocationLookup": true, "companyName": "STARITE INTERNATIONAL VIET NAM LTD"}`).
 - `GET /api/manager-types` — Returns management category options (`code` and `label`). Static `G/M/L/I/K` in Workflow mode; queried dynamically from `FAAH_T` + `OOAG_T` in T100 mode.
 - `GET /api/locations?q=&page=1&pageSize=20` — In T100 mode, searches `OOCQL_T` (category `3900`, `vi_VN` with `zh_TW` fallback) with bookmarked locations pinned on page 1. In Workflow mode, returns bookmarked locations from `bookmarks.ini`.

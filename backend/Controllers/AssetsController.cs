@@ -2,6 +2,7 @@ using AssetChecker.Models;
 using AssetChecker.Services;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace AssetChecker.Controllers
 {
@@ -10,11 +11,16 @@ namespace AssetChecker.Controllers
     {
         private readonly IAssetRepository _repository;
         private readonly IniSettingsService _settingsService;
+        private readonly WorkflowOptions _workflowOptions;
 
-        public AssetsController(IAssetRepository repository, IniSettingsService settingsService)
+        public AssetsController(
+            IAssetRepository repository,
+            IniSettingsService settingsService,
+            IOptions<WorkflowOptions> workflowOptions)
         {
             _repository = repository;
             _settingsService = settingsService;
+            _workflowOptions = workflowOptions.Value;
         }
 
         [HttpGet("api/config")]
@@ -23,7 +29,8 @@ namespace AssetChecker.Controllers
             return Ok(new AppConfigDto
             {
                 DataSource = _repository.DataSourceName,
-                SupportsLocationLookup = _repository.SupportsLocationLookup
+                SupportsLocationLookup = _repository.SupportsLocationLookup,
+                CompanyName = _workflowOptions.CompanyName ?? WorkflowOptions.DefaultCompanyName
             });
         }
 

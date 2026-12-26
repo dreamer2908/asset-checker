@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import jsQR from 'jsqr';
 import EditAssetModal from './EditAssetModal';
+import QrCodeModal from './QrCodeModal';
+import { DEFAULT_COMPANY_NAME } from './utils/assetQr';
 
 function App() {
   const [assets, setAssets] = useState([]);
@@ -12,8 +14,13 @@ function App() {
   const [assetId, setAssetId] = useState('');
 
   const [editingAsset, setEditingAsset] = useState(null);
+  const [qrAsset, setQrAsset] = useState(null);
   const [qrStatus, setQrStatus] = useState(''); // '', 'scanning', 'ok', 'error'
-  const [appConfig, setAppConfig] = useState({ dataSource: 'Workflow', supportsLocationLookup: false });
+  const [appConfig, setAppConfig] = useState({
+    dataSource: 'Workflow',
+    supportsLocationLookup: false,
+    companyName: DEFAULT_COMPANY_NAME,
+  });
   const [managerTypes, setManagerTypes] = useState([
     { code: 'G', label: 'Tổng Vụ - 總務' },
     { code: 'M', label: 'Sản xuất - 生產' },
@@ -96,6 +103,10 @@ function App() {
           setAppConfig({
             dataSource: res.data.dataSource || 'Workflow',
             supportsLocationLookup: Boolean(res.data.supportsLocationLookup),
+            companyName:
+              typeof res.data.companyName === 'string'
+                ? res.data.companyName
+                : DEFAULT_COMPANY_NAME,
           });
         }
       })
@@ -242,13 +253,23 @@ function App() {
           <tbody>
             {assets.map((row, i) => (
               <tr key={i}>
-                <td>
-                  <button
-                    className="btn btn-sm btn-primary"
-                    onClick={() => setEditingAsset(row)}
-                  >
-                    編輯
-                  </button>
+                <td className="text-nowrap">
+                  <div className="d-flex flex-column gap-1">
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => setEditingAsset(row)}
+                    >
+                      編輯
+                    </button>
+                    <button
+                      className="btn btn-sm btn-outline-dark"
+                      type="button"
+                      title="產生 QR Code"
+                      onClick={() => setQrAsset(row)}
+                    >
+                      QR Code
+                    </button>
+                  </div>
                 </td>
                 <td>{row.資產編號}</td>
                 <td>{row.資產名稱}</td>
@@ -292,6 +313,16 @@ function App() {
             setEditingAsset(null);
             fetchAssets();
           }}
+        />
+      )}
+
+      {/* QR Code Modal */}
+      {qrAsset && (
+        <QrCodeModal
+          asset={qrAsset}
+          dataSource={appConfig.dataSource}
+          companyName={appConfig.companyName}
+          onClose={() => setQrAsset(null)}
         />
       )}
     </div>

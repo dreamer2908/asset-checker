@@ -148,6 +148,9 @@ namespace AssetChecker.Models
 
         [JsonPropertyName("supportsLocationLookup")]
         public bool SupportsLocationLookup { get; set; }
+
+        [JsonPropertyName("companyName")]
+        public string CompanyName { get; set; } = string.Empty;
     }
 
     /// <summary>
